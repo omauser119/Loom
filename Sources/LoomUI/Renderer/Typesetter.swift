@@ -632,9 +632,8 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             generation += 1
             surface += 1
         }
-        for (key, entry) in pieces where entry.stamp + 2 < frame {
-            loom_text_free(entry.piece.id)
-            pieces[key] = nil
+        for key in pieces.compactMap({ $0.value.stamp + 2 < frame ? $0.key : nil }) {
+            if let entry = pieces.removeValue(forKey: key) { loom_text_free(entry.piece.id) }
         }
         for (key, (element, names)) in waiting where !names.allSatisfy(images.loading) {
             element.invalidateLayout()
@@ -647,7 +646,7 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         (olderStarts, starts) = (starts, [:])
         (olderStreamLayouts, streamLayouts) = (streamLayouts, [:])
         for (key, block) in blocks where block.stamp + (block.lines > 24 ? 8 : 128) <= frame { blocks[key] = nil }
-        for (key, layout) in layouts where layout.stamp + (layout.bounds.count > 24 ? 8 : 32) <= frame { layouts[key] = nil }
+        for key in layouts.compactMap({ $0.value.stamp + ($0.value.bounds.count > 24 ? 8 : 32) <= frame ? $0.key : nil }) { layouts[key] = nil }
     }
 
     func setSecret(_ text: String?, for name: String) -> Bool {

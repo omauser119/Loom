@@ -46,7 +46,7 @@ final class MediaPlayers {
         let own = source(name).flatMap { $0.controlsPlayback ? $0 : nil }
         guard let source = own ?? (loom_image_frame_count(id) > 1 ? Self.loop : nil) else { return nil }
         let key = ObjectIdentifier(e)
-        if players[key]?.image != id {
+        if players[key]?.image != id, players[key] != nil || players.values.contains(where: { $0.element == nil }) {
             players[key]?.image = id
             players = players.filter { $0.value.element != nil }
             let shown = Set(players.values.map(\.image))

@@ -318,9 +318,9 @@ public final class LoomLayoutSession {
     }
 
     private func missingPlannedRow(_ rows: Element, in window: RowWindow, from start: Int = 0, ahead: CGFloat = .infinity) -> Int? {
-        guard let plan = rows.lazyState.plannedRows, plan.count == rows.rowCount, plan.rows.overlaps(window.shownRows) else { return nil }
+        guard let plan = rows.lazyState.plannedRows, plan.count == rows.rowCount, start < plan.rows.upperBound, plan.rows.overlaps(window.shownRows) else { return nil }
         let offsets = rows.rowOffsets, reach = window.length * ahead
-        return plan.rows.first { $0 >= start && !rows.isLazyRowRealized($0) && offsets[$0] >= window.top - reach && offsets[$0] <= window.top + window.length + reach }
+        return (max(start, plan.rows.lowerBound)..<plan.rows.upperBound).first { !rows.isLazyRowRealized($0) && offsets[$0] >= window.top - reach && offsets[$0] <= window.top + window.length + reach }
     }
 
     private func planRows(_ rows: Element, in window: RowWindow, ahead margin: CGFloat) {
