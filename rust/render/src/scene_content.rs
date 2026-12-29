@@ -16,6 +16,9 @@ pub struct FieldLabels {
 
 impl FieldLabels {
     pub fn read(scene: &Scene, display: &Display) -> Result<Self, Error> {
+        if display.layers.is_empty() {
+            return Ok(Self::default());
+        }
         let mut instances = Vec::new();
         for cmd in &scene.commands {
             if matches!(
@@ -142,6 +145,19 @@ pub(crate) fn visit_text(
 mod tests {
     use super::*;
     use crate::runtime::Align;
+
+    #[test]
+    fn scene_only_fields_do_not_build_an_empty_label_index() {
+        let mut scene = Scene::default();
+        scene.commands.push(Command {
+            element: 0,
+            instance: 0,
+            step: Step::Control { kind: Kind::SearchField, frame: Frame::default() },
+        });
+        let labels = FieldLabels::read(&scene, &Display::default()).unwrap();
+        assert!(labels.instances.is_empty());
+        assert_eq!(labels.at(0, Frame::default()), None);
+    }
 
     #[test]
     fn field_label_tracks_animated_control_frame() {

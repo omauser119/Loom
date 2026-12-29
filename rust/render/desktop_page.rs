@@ -219,7 +219,7 @@ impl NativePage {
                     };
                     let animated = ["lottie:", "sticker:", "emoji:"].iter().any(|p| saved.source.starts_with(p));
                     if (animated || saved.picture.is_none())
-                        && let Some(scene) = snapshot.display.drawing()
+                        && let Some(scene) = snapshot.display.drawing().filter(|scene| !scene.exits.sources.is_empty())
                         && let Some(at) = scene.commands.iter().position(|command| command.instance == layer.instance)
                     {
                         for source in &scene.exits.sources {

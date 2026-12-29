@@ -149,17 +149,30 @@ impl<'a> PagePaint<'a> {
         {
             return Err(Error::Index);
         }
-        let props = self.properties(layer)?;
-        let name = self.shown_image_name(layout, layer)?;
-        let mode = self.text(last(props, 126))?;
+        let name_key = layout.state_image(layer.element).unwrap_or(29);
+        let mut name = Value::Null;
+        let [mut mode, mut clip, mut sampling, mut tint, mut symbol, mut gray, mut colors, mut first] = [Value::Null; 8];
+        for property in self.properties(layer)?.iter().filter(|p| p.action.is_none()) {
+            match property.key {
+                126 => mode = property.value,
+                42 => clip = property.value,
+                251 => sampling = property.value,
+                50 => tint = property.value,
+                270 => symbol = property.value,
+                281 => gray = property.value,
+                282 => colors = property.value,
+                280 => first = property.value,
+                key if key == name_key => name = property.value,
+                _ => {}
+            }
+        }
+        let name = self.text(name)?;
+        let mode = self.text(mode)?;
         let placement = crate::placement::Placement::parse(&mode).unwrap_or_default();
         let paint = layout.paint(layer.element);
         let foreground = foreground(layout, layer.element);
         let packed = |color| crate::runtime::packed(color, 1.);
-        let clip = self
-            .values
-            .truth(last(props, 42))
-            .map_err(|_| Error::Index)?;
+        let clip = self.values.truth(clip).map_err(|_| Error::Index)?;
         let shape = if clip || placement.clips() {
             self.corners(layout, &DisplayLayer { frame, ..*layer })?
         } else {
@@ -168,7 +181,7 @@ impl<'a> PagePaint<'a> {
                 ..Default::default()
             }
         };
-        let sampling = crate::sampling::Sampling::from(self.text(last(props, 251))?.as_ref());
+        let sampling = crate::sampling::Sampling::from(self.text(sampling)?.as_ref());
         Ok(ImageRequest {
             identity: instance.identity,
             name,
@@ -179,19 +192,16 @@ impl<'a> PagePaint<'a> {
             tint_rgba: paint.tint.shown().map(|ink| packed(layout.theme.rgba(ink))),
             accent_rgba: packed(layout.theme.color(foreground, "accent")),
             current_rgba: packed(layout.theme.color(foreground, "text")),
-            tint: last(props, 50),
-            symbol: last(props, 270),
-            grayscale: self
-                .values
-                .truth(last(props, 281))
-                .map_err(|_| Error::Index)?,
+            tint,
+            symbol,
+            grayscale: self.values.truth(gray).map_err(|_| Error::Index)?,
             inline_emoji: false,
-            original_colors: self.text(last(props, 282))? == "original",
+            original_colors: self.text(colors)? == "original",
             asked: layout.asked_size(layer.element),
             optional: false,
             bitmap: false,
             placeholder_gradient: None,
-            first: self.values.truth(last(props, 280)).map_err(|_| Error::Index)?.then_some(First::Shown),
+            first: self.values.truth(first).map_err(|_| Error::Index)?.then_some(First::Shown),
         })
     }
 

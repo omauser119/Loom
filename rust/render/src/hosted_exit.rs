@@ -27,6 +27,7 @@ pub struct Exits {
     session: Option<(u64, u64)>,
     time: f64,
     previous: Vec<(Departure, MediaFrame)>,
+    live: Option<(u64, HashMap<u64, usize>)>,
     grouped: Vec<(u64, MediaFrame)>,
     hidden: Vec<(usize, crate::drawing::ExitOpacity)>,
     swaps: Vec<(usize, usize)>,
@@ -71,6 +72,7 @@ impl Exits {
         let surface = (snapshot.session_id, snapshot.layout.layout.scale.to_bits());
         if self.session != Some(surface) || now < self.time {
             self.previous.clear();
+            self.live = None;
             self.painted.clear();
             self.active.clear();
             self.grouped.clear();
@@ -88,15 +90,16 @@ impl Exits {
             self.reveal_groups(active);
         }
         if self.previous.is_empty() && self.active.is_empty() {
+            self.live = None;
             return Ok(());
         }
-        let current: HashMap<_, _> = snapshot
-            .session
-            .instances()
-            .iter()
-            .enumerate()
-            .map(|(at, i)| (i.identity.0, at))
-            .collect();
+        let revision = snapshot.session.revision();
+        if self.live.as_ref().is_some_and(|(known, _)| *known != revision) {
+            self.live = None;
+        }
+        let (_, current) = self.live.get_or_insert_with(|| {
+            (revision, snapshot.session.instances().iter().enumerate().map(|(at, i)| (i.identity.0, at)).collect())
+        });
         let is_shown = |owner: u64| {
             current.get(&owner).is_some_and(|&at| snapshot.layout.element(at).is_none_or(|e| snapshot.layout.is_in_shown_rows(e, snapshot.viewport)))
         };

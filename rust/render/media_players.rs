@@ -25,6 +25,7 @@ pub struct MediaPlayers {
     players: HashMap<u64, Player>,
     animated: Vec<AnimatedImage>,
     timelines: HashMap<u32, (u64, MediaTimeline)>,
+    replaced_image: bool,
     events: VecDeque<(u32, MediaEvent)>,
     turn: u64,
     now: f64,
@@ -51,6 +52,7 @@ impl MediaPlayers {
         if self.session != session {
             self.players.clear();
             self.timelines.clear();
+            self.replaced_image = false;
             self.events.clear();
             self.session = session;
         }
@@ -73,6 +75,7 @@ impl MediaPlayers {
             let mut live = None;
             let (turn, last) = (self.turn, self.now);
             let mut changed = false;
+            let count = self.players.len();
             self.players.retain(|element, player| {
                 if player.turn == turn {
                     if loom_image_state(player.image) != 1
@@ -89,8 +92,11 @@ impl MediaPlayers {
             if changed {
                 self.generation = self.generation.wrapping_add(1);
             }
-            let players = &self.players;
-            self.timelines.retain(|image, _| players.values().any(|player| player.image == *image));
+            if self.players.len() != count || self.replaced_image {
+                let players = &self.players;
+                self.timelines.retain(|image, _| players.values().any(|player| player.image == *image));
+                self.replaced_image = false;
+            }
         }
         self.turn += 1;
         (self.now, self.is_active, self.moves) = (now, is_active, false);
@@ -144,6 +150,7 @@ impl MediaPlayers {
             *timeline = MediaTimeline { starts, duration };
         }
         let player = self.players.entry(element).or_default();
+        self.replaced_image |= player.image != 0 && player.image != image;
         if player.image == image && player.ticket != ticket {
             player.clock = MediaClock::default();
         }
