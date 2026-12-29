@@ -256,6 +256,108 @@ fn group_pairs(items: &[Item]) -> Vec<(usize, usize)> {
     pairs
 }
 
+fn discard_torn_linear(shown_pairs: &[(usize, usize)], pairs: &[(usize, usize)], places: &mut [Option<Range<usize>>], old_start: impl Fn(usize) -> usize) {
+    loop {
+        let shown_at = |at: usize| places.iter().enumerate().find_map(|(i, place)| place.as_ref().filter(|place| place.contains(&at)).map(|place| old_start(i) + at - place.start));
+        let is_torn = |&&(open, close): &&(usize, usize)| match (shown_at(open), shown_at(close)) {
+            (None, None) => false,
+            (Some(open), Some(close)) => !shown_pairs.contains(&(open, close)),
+            _ => true,
+        };
+        let torn: Vec<usize> = pairs.iter().filter(is_torn).flat_map(|&(open, close)| [open, close]).collect();
+        if torn.is_empty() { break; }
+        for place in &mut *places {
+            place.take_if(|place| torn.iter().any(|at| place.contains(at)));
+        }
+    }
+}
+
+fn discard_torn(shown_pairs: &mut [(usize, usize)], pairs: &[(usize, usize)], places: &mut [Option<Range<usize>>], old_start: impl Fn(usize) -> usize) {
+    if pairs.len() < 16 || places.len() < 16 {
+        return discard_torn_linear(shown_pairs, pairs, places, old_start);
+    }
+    let retained: Vec<_> = places.iter().enumerate().filter_map(|(i, place)| Some((i, place.as_ref()?.clone()))).collect();
+    if !retained.windows(2).all(|pair| pair[0].1.end <= pair[1].1.start) {
+        return discard_torn_linear(shown_pairs, pairs, places, old_start);
+    }
+    shown_pairs.sort_unstable();
+    let shown_at = |at: usize| {
+        let (i, place) = retained.get(retained.partition_point(|(_, place)| place.end <= at))?;
+        place.contains(&at).then(|| (*i, old_start(*i) + at - place.start))
+    };
+    let (mut invalid, mut links) = (Vec::new(), Vec::new());
+    for &(open, close) in pairs {
+        let (a, b) = (shown_at(open), shown_at(close));
+        if let (Some((i, a)), Some((j, b))) = (a, b)
+            && shown_pairs.binary_search(&(a, b)).is_ok()
+        {
+            if i != j { links.push((i, j)); }
+        } else {
+            for (i, _) in [a, b].into_iter().flatten() {
+                if places[i].take().is_some() { invalid.push(i); }
+            }
+        }
+    }
+    if invalid.is_empty() { return; }
+    let mut neighbors = vec![Vec::new(); places.len()];
+    for (i, j) in links {
+        neighbors[i].push(j);
+        neighbors[j].push(i);
+    }
+    while let Some(i) = invalid.pop() {
+        for &j in &neighbors[i] {
+            if places[j].take().is_some() { invalid.push(j); }
+        }
+    }
+}
+
+#[cfg(test)]
+mod retained_group_tests {
+    use super::{discard_torn, discard_torn_linear};
+
+    #[test]
+    fn group_torn_repair_matches_the_iterative_closure() {
+        let mut state = 50u64;
+        let mut roll = |limit| { state ^= state << 13; state ^= state >> 7; state ^= state << 17; state as usize % limit };
+        for _ in 0..1024 {
+            let n = 16 + roll(80);
+            let places: Vec<_> = (0..n).map(|i| (roll(8) != 0).then_some(i * 8..i * 8 + 8)).collect();
+            let offset = 1 + roll(7);
+            let pairs: Vec<_> = (0..16 + roll(n * 2)).map(|_| {
+                let i = roll(n * 8);
+                let j = roll(n * 8);
+                (i.min(j), i.max(j))
+            }).collect();
+            let old: Vec<_> = pairs.iter().filter_map(|&(a, b)| (roll(8) != 0).then_some((a + offset, b + offset))).collect();
+            let mut expected = places.clone();
+            discard_torn_linear(&old, &pairs, &mut expected, |i| i * 8 + offset);
+            let mut actual = places;
+            discard_torn(&mut old.clone(), &pairs, &mut actual, |i| i * 8 + offset);
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn a_missing_group_end_retires_connected_pieces_but_not_unrelated_ones() {
+        let mut places: Vec<_> = (0..32).map(|i| Some(i * 4..i * 4 + 4)).collect();
+        places[0] = None;
+        let pairs: Vec<_> = (0..23).map(|i| (i * 4 + 1, (i + 1) * 4)).collect();
+        discard_torn(&mut pairs.clone(), &pairs, &mut places, |i| i * 4);
+        assert!(places[..24].iter().all(Option::is_none));
+        assert!(places[24..].iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn overlapping_places_use_the_original_order() {
+        let pairs: Vec<_> = (0..20).map(|i| (i, i + 12)).collect();
+        let mut places: Vec<_> = (0..32).map(|i| Some(i..i + 3)).collect();
+        let mut expected = places.clone();
+        discard_torn_linear(&[], &pairs, &mut expected, |i| i);
+        discard_torn(&mut [], &pairs, &mut places, |i| i);
+        assert_eq!(places, expected);
+    }
+}
+
 fn is_outer_shadow(item: &Item) -> bool {
     matches!(&item.shape, Shape::Shadow(_, _, shadow) if !shadow.inset)
 }
@@ -610,20 +712,11 @@ impl Steps {
                 (is_still && cutter.hidden(&place) == piece.hidden).then_some(place)
             }).collect()
         };
-        let (shown_pairs, pairs) = (group_pairs(shown.items()), group_pairs(items));
-        loop {
-            let shown_at = |at: usize| kept_pieces.iter().zip(&places).find_map(|(piece, place)| place.as_ref().filter(|place| place.contains(&at)).map(|place| piece.items.start + at - place.start));
-            let is_torn = |&&(open, close): &&(usize, usize)| match (shown_at(open), shown_at(close)) {
-                (None, None) => false,
-                (Some(open), Some(close)) => !shown_pairs.contains(&(open, close)),
-                _ => true,
-            };
-            let torn: Vec<usize> = pairs.iter().filter(is_torn).flat_map(|&(open, close)| [open, close]).collect();
-            if torn.is_empty() {
-                break;
-            }
-            for place in &mut places {
-                place.take_if(|place| torn.iter().any(|at| place.contains(at)));
+        if places.iter().any(Option::is_some) {
+            let pairs = group_pairs(items);
+            if !pairs.is_empty() {
+                let mut shown_pairs = group_pairs(shown.items());
+                discard_torn(&mut shown_pairs, &pairs, &mut places, |i| kept_pieces[i].items.start);
             }
         }
         let gone_pictures = kept_pieces.iter().zip(&places).filter(|(_, place)| place.is_none()).map(|(piece, _)| piece.held.clone()).collect();
